@@ -1,46 +1,76 @@
-name: Build Valbox APK
+name: Build Valbox
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "Valbox.zip"
+    inputs:
+      ref:
+        description: "Tag atau branch Levi (kosongkan untuk versi terbaru)"
+        required: false
+        default: ""
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
     steps:
-      - name: Ambil repositori
+      - name: Ambil paket Valbox
         uses: actions/checkout@v4
+        with:
+          path: valbox
 
-      - name: Ekstrak proyek dari Valbox.zip
+      - name: Ekstrak aset Valbox
         run: |
-          rm -rf work
-          mkdir work
-          unzip -q Valbox.zip -d work
-          ROOT=$(dirname "$(find work -name settings.gradle.kts | head -n 1)")
-          echo "PROJECT_DIR=$ROOT" >> "$GITHUB_ENV"
-          echo "Proyek ada di: $ROOT"
+          mkdir -p pkg
+          unzip -q valbox/Valbox.zip -d pkg
+          TOOLS=$(dirname "$(find pkg -name patch_levi.py | head -n 1)")
+          echo "TOOLS=$TOOLS" >> "$GITHUB_ENV"
+          echo "Alat Valbox di: $TOOLS"
 
-      - name: Pasang JDK 17
+      - name: Ambil kode sumber Levi (open source, Apache-2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: LiteLDev/LeviLaunchroid
+          ref: ${{ inputs.ref }}
+          path: levi
+          submodules: recursive
+          lfs: true
+
+      - name: Simpan ringkasan kode Levi
+        run: |
+          pip install pillow -q
+          python3 "$TOOLS/dump_source.py" levi dump
+
+      - name: Terapkan nama dan ikon Valbox
+        run: python3 "$TOOLS/patch_levi.py" levi "$TOOLS/../assets/logo.png"
+
+      - name: Pasang JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Pasang Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
+      - name: Setujui lisensi Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Build APK debug
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleDebug --stacktrace
+      - name: Build APK
+        working-directory: levi
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
-      - name: Unggah APK
+      - name: Unggah APK Valbox
         uses: actions/upload-artifact@v4
         with:
-          name: Valbox-debug-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          
+          name: Valbox-apk
+          path: levi/app/build/outputs/apk/**/*.apk
+          if-no-files-found: warn
+
+      - name: Unggah ringkasan kode Levi
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: levi-source-dump
+          path: dump/*
+          if-no-files-found: warn
